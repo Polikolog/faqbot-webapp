@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Приёмная комиссия УГЗ — вопросы</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --bg: var(--tg-bg, #0f1620);
+    --card: var(--tg-card, #1a2332);
+    --text: var(--tg-text, #e9eef6);
+    --muted: var(--tg-muted, #8a97a8);
+    --accent: var(--tg-primary, #3390ec);
+    --border: rgba(255,255,255,.08);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px 14px calc(96px + env(safe-area-inset-bottom));
+    background: var(--bg); color: var(--text);
+    font: 15px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  h1 { font-size: 19px; margin: 2px 0 2px; }
+  p.sub { color: var(--muted); font-size: 13px; margin: 0 0 14px; }
+  .search {
+    position: sticky; top: 0; z-index: 5; margin: 0 -2px 12px; padding: 10px 2px;
+    background: linear-gradient(var(--bg) 85%, transparent);
+  }
+  .search input {
+    width: 100%; padding: 13px 15px; border-radius: 14px; border: 1px solid var(--border);
+    background: var(--card); color: var(--text); font-size: 15px; outline: none;
+  }
+  .search input:focus { border-color: var(--accent); }
+  .chip {
+    display: inline-block; margin: 0 6px 6px 0; padding: 7px 12px; font-size: 13px;
+    border-radius: 999px; background: var(--card); border: 1px solid var(--border);
+    color: var(--text); cursor: pointer; user-select: none;
+  }
+  .chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+    padding: 13px 15px; margin-bottom: 10px;
+  }
+  .card .cat { font-size: 11px; letter-spacing: .4px; text-transform: uppercase;
+    color: var(--accent); margin-bottom: 5px; }
+  .card .q { font-weight: 600; margin-bottom: 5px; }
+  .card details { margin-top: 7px; }
+  .card summary { color: var(--accent); font-size: 13px; cursor: pointer; list-style: none; }
+  .card summary::before { content: "▸ "; }
+  .card details[open] summary::before { content: "▾ "; }
+  .card .a { white-space: pre-line; color: var(--text); font-size: 14px; margin-top: 8px; }
+  .empty { text-align: center; color: var(--muted); padding: 26px 10px; }
+  .ask {
+    position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 14px calc(12px + env(safe-area-inset-bottom));
+    background: linear-gradient(transparent, var(--bg) 32%);
+  }
+  .ask button {
+    width: 100%; padding: 14px; border: 0; border-radius: 14px; font-size: 15px; font-weight: 600;
+    background: var(--accent); color: #fff; cursor: pointer;
+  }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+  <h1>🎓 Вопросы приёмной комиссии УГЗ</h1>
+  <p class="sub">Университет гражданской защиты МЧС Беларуси · ответ найдётся за секунду</p>
+
+  <div class="search">
+    <input id="q" type="search" placeholder="Например: общежитие, ЦЭ, физо…" autocomplete="off">
+  </div>
+  <div id="cats"></div>
+  <div id="list"></div>
+  <div id="none" class="empty hidden">
+    Не нашёл похожий вопрос 🤔<br>
+    Напиши его кнопкой ниже — ответит секретарь приёмной комиссии.
+  </div>
+
+  <div class="ask">
+    <button id="ask">✉️ Задать свой вопрос</button>
+  </div>
+
+<script>
+const tg = window.Telegram?.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+if (tg?.initDataUnsafe?.user) {
+  document.body.dataset.userId = tg.initDataUnsafe.user.id;
+}
+
+let items = [];
+let activeCat = "";
+const listEl = document.getElementById("list");
+const catsEl = document.getElementById("cats");
+const noneEl = document.getElementById("none");
+const qEl = document.getElementById("q");
+
+// Лёгкая нормализация для поиска — как на сервере: регистр, ё->е, не слова.
+const norm = s => (s || "").toLowerCase().replace(/ё/g, "е").replace(/[^0-9a-zа-я\s]/g, " ");
+
+async function load() {
+  try {
+    const r = await fetch("faq.json");
+    items = await r.json();
+  } catch (e) { items = []; }
+  const cats = [...new Set(items.map(i => i.category).filter(Boolean))];
+  catsEl.innerHTML = "";
+  [["Все", ""]].concat(cats.map(c => [c, c])).forEach(([label, val]) => {
+    const b = document.createElement("span");
+    b.className = "chip" + (val === activeCat ? " active" : "");
+    b.textContent = label;
+    b.onclick = () => { activeCat = val; render(); load(); };
+    catsEl.appendChild(b);
+  });
+  render();
+}
+
+function score(query, item) {
+  const q = norm(query);
+  if (!q.trim()) return 1;
+  const forms = [item.question, ...(item.aliases || [])].map(norm);
+  const tokens = q.split(/\s+/).filter(Boolean);
+  let best = 0;
+  for (const form of forms) {
+    const hit = tokens.filter(t => form.includes(t)).length;
+    best = Math.max(best, tokens.length ? hit / tokens.length : 0);
+    if (form.includes(q)) best = 1;
+  }
+  return best;
+}
+
+function esc(s) { return (s || "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c])); }
+
+function render() {
+  const query = qEl.value;
+  const scored = items
+    .filter(i => !activeCat || i.category === activeCat)
+    .map(i => ({ i, s: score(query, i) }))
+    .filter(x => x.s >= (query ? 0.5 : 0))
+    .sort((a, b) => b.s - a.s)
+    .slice(0, 40);
+  listEl.innerHTML = scored.map(({ i }) => `
+    <div class="card">
+      <div class="cat">${esc(i.category)}</div>
+      <div class="q">${esc(i.question)}</div>
+      <details><summary>Показать ответ</summary><div class="a">${esc(i.answer)}</div></details>
+    </div>`).join("");
+  noneEl.classList.toggle("hidden", scored.length > 0 || !query);
+}
+
+qEl.addEventListener("input", render);
+
+document.getElementById("ask").onclick = () => {
+  const text = qEl.value.trim();
+  if (!text) { tg?.showAlert?.("Сначала набери вопрос в строке поиска 🙂"); return; }
+  if (tg?.sendData) {
+    tg.sendData(text);               // бот получит вопрос как web_app_data
+    tg.close?.();
+  } else {
+    alert("Открой это приложение внутри Telegram — тогда вопрос уйдёт боту.");
+  }
+};
+
+load();
+</script>
+</body>
+</html>
